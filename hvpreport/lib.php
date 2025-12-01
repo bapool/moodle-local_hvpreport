@@ -25,19 +25,6 @@
 defined('MOODLE_INTERNAL') || die();
 
 /**
- * Inject custom CSS to hide xAPI raw score on review pages
- * This is called during page setup, before the head is rendered
- */
-function local_hvpreport_after_config() {
-    global $PAGE, $CFG;
-    
-    // Only on HVP review pages.
-    if (strpos($PAGE->pagetype, 'mod-hvp-review') !== false) {
-        $PAGE->requires->css(new moodle_url('/local/hvpreport/styles.css'));
-    }
-}
-
-/**
  * Add a link to view all student results on the HVP activity page.
  *
  * @param settings_navigation $settingsnav The settings navigation object

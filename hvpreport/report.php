@@ -43,36 +43,16 @@ require_capability('mod/hvp:viewallresults', $context);
 
 // Set up the page.
 $PAGE->set_url('/local/hvpreport/report.php', array('id' => $id, 'group' => $groupid));
-$PAGE->set_title(format_string($hvp->name) . ' - Student Results');
+$PAGE->set_title(format_string($hvp->name) . ' - ' . get_string('studentresults', 'local_hvpreport'));
 $PAGE->set_heading($course->fullname);
 $PAGE->set_context($context);
 
 // Output header.
 echo $OUTPUT->header();
-echo $OUTPUT->heading(format_string($hvp->name) . ' - Student Results');
+echo $OUTPUT->heading(format_string($hvp->name) . ' - ' . get_string('studentresults', 'local_hvpreport'));
 
 // Get all groups for this course.
 $groups = groups_get_all_groups($course->id);
-
-// Display group selector if groups exist.
-if (!empty($groups)) {
-    echo '<div class="mb-3">';
-    echo '<form method="get" action="report.php" class="form-inline">';
-    echo '<input type="hidden" name="id" value="' . $id . '" />';
-    echo '<label for="group" class="mr-2"><strong>' . get_string('filterbygroup', 'local_hvpreport') . ':</strong></label>';
-    echo '<select name="group" id="group" class="custom-select" onchange="this.form.submit()">';
-    echo '<option value="0"' . ($groupid == 0 ? ' selected' : '') . '>' . get_string('allgroups') . '</option>';
-    
-    foreach ($groups as $group) {
-        $selected = ($groupid == $group->id) ? ' selected' : '';
-        echo '<option value="' . $group->id . '"' . $selected . '>' . format_string($group->name) . '</option>';
-    }
-    
-    echo '</select>';
-    echo '<noscript><input type="submit" value="' . get_string('go') . '" class="btn btn-primary ml-2" /></noscript>';
-    echo '</form>';
-    echo '</div>';
-}
 
 // Get all students enrolled in this course, filtered by group if selected.
 if ($groupid > 0) {
@@ -93,7 +73,6 @@ if (empty($students)) {
 }
 
 // Get only the parent records (complete attempts) for this H5P activity.
-// parent_id IS NULL means it's the main attempt record, not an individual question.
 $sql = "SELECT x.id, x.user_id, x.raw_score, x.max_score
         FROM {hvp_xapi_results} x
         WHERE x.content_id = :contentid
@@ -109,7 +88,7 @@ $gradeitem = $DB->get_record('grade_items', array(
     'iteminstance' => $hvp->id
 ));
 
-// Group results by user - these are actual attempts, not individual questions.
+// Group results by user.
 $userresults = array();
 foreach ($results as $result) {
     if (!isset($userresults[$result->user_id])) {
@@ -118,91 +97,83 @@ foreach ($results as $result) {
     $userresults[$result->user_id][] = $result;
 }
 
-// Start the results table.
-echo '<div class="table-responsive">';
-echo '<table class="generaltable">';
-echo '<thead>';
-echo '<tr>';
-echo '<th>' . get_string('fullname') . '</th>';
-echo '<th>' . get_string('email') . '</th>';
-echo '<th>' . get_string('attempts', 'quiz') . '</th>';
-echo '<th>' . get_string('percentage', 'grades') . '</th>';
-echo '<th>' . get_string('grade', 'local_hvpreport') . '</th>';
-echo '<th>' . get_string('lastmodified') . '</th>';
-echo '<th>' . get_string('actions') . '</th>';
-echo '</tr>';
-echo '</thead>';
-echo '<tbody>';
+// Fetch ALL grade records at once for all students to avoid queries in loop.
+$gradrecords = array();
+if ($gradeitem && !empty($students)) {
+    $userids = array_keys($students);
+    list($insql, $inparams) = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
+    $sql = "SELECT * FROM {grade_grades} 
+            WHERE itemid = :itemid AND userid $insql";
+    $params = array_merge(array('itemid' => $gradeitem->id), $inparams);
+    $grades = $DB->get_records_sql($sql, $params);
+    
+    // Index by user ID for quick lookup.
+    foreach ($grades as $grade) {
+        $gradrecords[$grade->userid] = $grade;
+    }
+}
 
-// Loop through each student and display their results.
+// Prepare student data for the template.
+$studentdata = array();
 foreach ($students as $student) {
     $userid = $student->id;
-    $fullname = fullname($student);
-    
-    echo '<tr>';
-    echo '<td>' . $fullname . '</td>';
-    echo '<td>' . $student->email . '</td>';
+    $studentrow = new stdClass();
+    $studentrow->fullname = fullname($student);
+    $studentrow->email = $student->email;
     
     // Check if student has any attempts.
     if (isset($userresults[$userid]) && !empty($userresults[$userid])) {
         $attempts = $userresults[$userid];
-        $attemptcount = count($attempts);
+        $studentrow->attemptcount = count($attempts);
+        $studentrow->hasattempts = true;
         
-        // Get the gradebook score directly.
-        $graderecord = $DB->get_record('grade_grades', array(
-            'itemid' => $gradeitem->id ?? 0,
-            'userid' => $userid
-        ));
+        // Get the gradebook score from pre-fetched records.
+        $graderecord = isset($gradrecords[$userid]) ? $gradrecords[$userid] : null;
         
         if ($graderecord && $graderecord->finalgrade !== null) {
             // Calculate percentage and score from gradebook.
             $gradebookscore = $graderecord->finalgrade;
             $grademax = $gradeitem->grademax ?? 100;
             $percentage = ($gradebookscore / $grademax) * 100;
-            $percentagetext = round($percentage, 1) . '%';
-            $scoretext = round($gradebookscore, 2) . '/' . round($grademax, 2);
+            $studentrow->percentagetext = round($percentage, 1) . '%';
+            $studentrow->scoretext = round($gradebookscore, 2) . '/' . round($grademax, 2);
             
             // Format the timestamp.
-            $timestamp = userdate($graderecord->timemodified, get_string('strftimedatetime', 'langconfig'));
+            $studentrow->timestamp = userdate($graderecord->timemodified, get_string('strftimedatetime', 'langconfig'));
         } else {
             // No grade recorded yet.
-            $percentagetext = '-';
-            $scoretext = '-';
-            $timestamp = get_string('nodate', 'moodle');
+            $studentrow->percentagetext = '-';
+            $studentrow->scoretext = '-';
+            $studentrow->timestamp = get_string('nodate', 'local_hvpreport');
         }
         
-        echo '<td>' . $attemptcount . '</td>';
-        echo '<td>' . $percentagetext . '</td>';
-        echo '<td>' . $scoretext . '</td>';
-        echo '<td>' . $timestamp . '</td>';
-        echo '<td>';
-        
-        // Link to detailed review page - opens in new tab.
+        // Link to detailed review page.
         $reviewurl = new moodle_url('/mod/hvp/review.php', array('id' => $hvp->id, 'user' => $userid));
-        echo '<a href="' . $reviewurl . '" class="btn btn-sm btn-primary" target="_blank">' . 
-             get_string('viewdetails', 'local_hvpreport') . '</a>';
-        
-        echo '</td>';
+        $studentrow->reviewurl = $reviewurl->out(false);
     } else {
-        // No attempts yet - display empty cells.
-        echo '<td>0</td>';
-        echo '<td>-</td>';
-        echo '<td>-</td>';
-        echo '<td>' . get_string('noattempts', 'quiz') . '</td>';
-        echo '<td>-</td>';
+        // No attempts yet.
+        $studentrow->attemptcount = 0;
+        $studentrow->hasattempts = false;
+        $studentrow->percentagetext = '-';
+        $studentrow->scoretext = '-';
+        $studentrow->timestamp = get_string('noattempts', 'quiz');
     }
     
-    echo '</tr>';
+    $studentdata[] = $studentrow;
 }
 
-echo '</tbody>';
-echo '</table>';
-echo '</div>';
-
-// Add a back button.
-echo '<div class="mt-3">';
+// Create the renderable and render it.
 $backurl = new moodle_url('/mod/hvp/view.php', array('id' => $id));
-echo $OUTPUT->single_button($backurl, get_string('back'), 'get', array('class' => 'btn-secondary'));
-echo '</div>';
+$reportview = new \local_hvpreport\output\report_view(
+    format_string($hvp->name),
+    $groups,
+    $groupid,
+    $id,
+    $studentdata,
+    $backurl->out(false)
+);
+
+$renderer = $PAGE->get_renderer('local_hvpreport');
+echo $renderer->render_report_view($reportview);
 
 echo $OUTPUT->footer();

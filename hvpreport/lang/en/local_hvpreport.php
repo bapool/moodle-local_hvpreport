@@ -28,3 +28,6 @@ $string['privacy:metadata'] = 'The HVP Student Results Report plugin does not st
 $string['filterbygroup'] = 'Filter by group';
 $string['grade'] = 'Grade';
 $string['viewdetails'] = 'View Details';
+$string['studentresults'] = 'Student Results';
+$string['back'] = 'Back';
+$string['nodate'] = 'No date';
